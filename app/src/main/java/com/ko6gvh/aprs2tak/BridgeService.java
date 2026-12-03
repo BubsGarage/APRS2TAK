@@ -24,8 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Listens for APRSdroid's broadcasts (https://aprsdroid.org/api/) and sends
- * each received APRS position to ATAK as a CoT message on 127.0.0.1:4242/udp
+ * Listens for APRS position broadcasts from APRSdroid (https://aprsdroid.org/api/)
+ * and from PocketPacket (same extras, its own action names), and sends each
+ * received APRS position to ATAK as a CoT message on 127.0.0.1:4242/udp
  * (ATAK's "Default" input). Everything stays on the phone.
  */
 public class BridgeService extends Service {
@@ -34,6 +35,12 @@ public class BridgeService extends Service {
     private static final String PREFIX = "org.aprsdroid.app.";
     private static final String ACTION_POSITION = PREFIX + "POSITION";
     private static final String ACTION_STARTED = PREFIX + "SERVICE_STARTED";
+    // PocketPacket (Hamer Radio Labs): the phone is the TNC, no APRSdroid needed
+    private static final String PP_PREFIX = "com.bubsgarage.pocketpacket.";
+    private static final String PP_POSITION = PP_PREFIX + "POSITION";
+    private static final String PP_STARTED = PP_PREFIX + "SERVICE_STARTED";
+
+    static final String SRC_APRSDROID = "aprsdroid", SRC_POCKETPACKET = "pocketpacket", SRC_BOTH = "both";
     private static final String CHANNEL_ID = "bridge";
     private static final int MAX_RECENT = 200;
 
@@ -41,6 +48,7 @@ public class BridgeService extends Service {
     static final class Station {
         String call;
         String source;
+        String via;       // APRSdroid or PocketPacket
         String symbol;
         String packet;
         double lat, lon;
@@ -54,12 +62,15 @@ public class BridgeService extends Service {
     static volatile int forwarded = 0;
     static volatile String lastCall = "";
     static volatile long lastTime = 0;
-    static volatile long lastHeard = 0;          // any packet from APRSdroid, sent or hidden
+    static volatile long lastHeard = 0;          // any packet from either app, sent or hidden
+    static volatile long lastHeardAprsdroid = 0;
+    static volatile long lastHeardPocket = 0;
     static volatile Location ownLocation;         // our own beacon position (for the test marker)
     private static final List<Station> RECENT = new ArrayList<>();
 
     private String typedCall = "";      // callsign typed in the app
     private String aprsdroidCall = "";  // callsign APRSdroid reports when it starts
+    private String pocketCall = "";     // callsign PocketPacket reports when it starts
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -68,15 +79,31 @@ public class BridgeService extends Service {
             if (ACTION_STARTED.equals(action)) {
                 String c = intent.getStringExtra("callsign");
                 if (c != null) aprsdroidCall = c.trim();
-            } else if (ACTION_POSITION.equals(action)) {
+            } else if (PP_STARTED.equals(action)) {
+                String c = intent.getStringExtra("callsign");
+                if (c != null) pocketCall = c.trim();
+            } else if (ACTION_POSITION.equals(action) || PP_POSITION.equals(action)) {
+                boolean pocket = PP_POSITION.equals(action);
+                if (!listensTo(context, pocket)) return;      // the other app, and Source says no
                 try {
-                    handlePosition(intent);
+                    handlePosition(intent, pocket ? "PocketPacket" : "APRSdroid");
                 } catch (Exception e) {
                     Log.e(TAG, "Could not forward position", e);
                 }
             }
         }
     };
+
+    static String source(Context c) {
+        String s = c.getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
+                .getString(MainActivity.KEY_SOURCE, SRC_BOTH);
+        return SRC_APRSDROID.equals(s) || SRC_POCKETPACKET.equals(s) ? s : SRC_BOTH;
+    }
+
+    private static boolean listensTo(Context c, boolean pocket) {
+        String s = source(c);
+        return SRC_BOTH.equals(s) || (pocket ? SRC_POCKETPACKET : SRC_APRSDROID).equals(s);
+    }
 
     /** Newest first, copy. */
     static List<Station> recent() {
@@ -108,10 +135,14 @@ public class BridgeService extends Service {
         IntentFilter filter = new IntentFilter();
         filter.addAction(ACTION_POSITION);
         filter.addAction(ACTION_STARTED);
+        filter.addAction(PP_POSITION);
+        filter.addAction(PP_STARTED);
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED);
 
+        LocalTak.start();
         running = true;
-        Log.d(TAG, "Bridge started, sending to " + Cot.ATAK_HOST + ":" + Cot.ATAK_PORT);
+        Log.d(TAG, "Bridge started, sending to " + Cot.ATAK_HOST + ":" + Cot.ATAK_PORT
+                + " and the local TAK server " + LocalTak.HOST + ":" + LocalTak.PORT);
     }
 
     @Override
@@ -123,6 +154,7 @@ public class BridgeService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        LocalTak.stop();
         try {
             unregisterReceiver(receiver);
         } catch (IllegalArgumentException ignored) {
@@ -152,7 +184,7 @@ public class BridgeService extends Service {
         Notification n = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_menu_mylocation)
                 .setContentTitle("APRS2TAK running")
-                .setContentText("Sending APRSdroid stations to ATAK")
+                .setContentText("Sending APRS stations to ATAK")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();
@@ -161,7 +193,7 @@ public class BridgeService extends Service {
     }
 
     @SuppressWarnings("deprecation")
-    private void handlePosition(Intent intent) {
+    private void handlePosition(Intent intent, String via) {
         String source = intent.getStringExtra("source");
         String callsign = intent.getStringExtra("callsign");
         String packet = intent.getStringExtra("packet");
@@ -170,6 +202,8 @@ public class BridgeService extends Service {
         callsign = callsign.trim();
         if (callsign.isEmpty()) return;
         lastHeard = System.currentTimeMillis();
+        if (via.equals("PocketPacket")) lastHeardPocket = lastHeard;
+        else lastHeardAprsdroid = lastHeard;
 
         // read settings each time so changes in the app apply right away
         loadCallsign();
@@ -179,12 +213,12 @@ public class BridgeService extends Service {
         char[] sym = Cot.parseSymbol(packet);
         boolean own = source != null && callsign.equalsIgnoreCase(source) && isOwnCall(source);
         if (own) ownLocation = loc;
-        record(callsign, source, packet, sym, loc, own);
+        record(callsign, source, via, packet, sym, loc, own);
 
         // Skip our own beacons (ATAK already shows us). Objects we send still show.
         if (own) return;
 
-        StringBuilder remarks = new StringBuilder("APRS via APRSdroid");
+        StringBuilder remarks = new StringBuilder("APRS via ").append(via);
         if (sym != null) remarks.append(" [symbol ").append(Cot.symbolText(sym)).append("]");
         if (source != null && !source.equalsIgnoreCase(callsign)) {
             remarks.append(" (object from ").append(source).append(")");
@@ -203,7 +237,7 @@ public class BridgeService extends Service {
         });
     }
 
-    private Station record(String call, String source, String packet, char[] sym, Location loc,
+    private Station record(String call, String source, String via, String packet, char[] sym, Location loc,
                            boolean hidden) {
         long now = System.currentTimeMillis();
         synchronized (RECENT) {
@@ -220,6 +254,7 @@ public class BridgeService extends Service {
                 st.first = now;
             }
             st.source = source;
+            st.via = via;
             st.packet = Cot.clean(packet);
             st.symbol = Cot.symbolText(sym);
             st.lat = loc.getLatitude();
@@ -236,6 +271,7 @@ public class BridgeService extends Service {
     /** Exact callsign+SSID match only, so your other stations (home, iGate, digi) still show. */
     private boolean isOwnCall(String source) {
         if (!aprsdroidCall.isEmpty() && aprsdroidCall.equalsIgnoreCase(source)) return true;
+        if (!pocketCall.isEmpty() && pocketCall.equalsIgnoreCase(source)) return true;
         return !typedCall.isEmpty() && typedCall.equalsIgnoreCase(source);
     }
 }

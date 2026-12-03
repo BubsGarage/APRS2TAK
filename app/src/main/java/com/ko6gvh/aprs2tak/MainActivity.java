@@ -71,6 +71,7 @@ public class MainActivity extends AppCompatActivity {
     static final String KEY_THEME = "theme";
     static final String KEY_CRT = "crt";
     static final String KEY_AUTOSTART = "autostart";
+    static final String KEY_SOURCE = "source";        // aprsdroid, pocketpacket or both
     static final int DEFAULT_STALE = 30;
     static final int MAX_STALE = 1440;
     static final int[] STALE_STEPS = {5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440};
@@ -78,6 +79,7 @@ public class MainActivity extends AppCompatActivity {
     static final String GITHUB = "https://github.com/BubsGarage/APRS2TAK";
     static final String GITHUB_RELEASES = GITHUB + "/releases/latest";
     static final String APRSDROID_PKG = "org.aprsdroid.app";
+    static final String POCKETPACKET_PKG = "com.bubsgarage.pocketpacket";
     static final String[] ATAK_PKGS = {"com.atakmap.app.civ", "com.atakmap.app"};
 
     private static final int COLS = TermView.COLS;
@@ -316,7 +318,7 @@ public class MainActivity extends AppCompatActivity {
         rows.add(new TermView.Row());
         imgs.add(new TermView.Img(Logos.badge(theme), 1, 1, 12, 6));
         rows.add(indent(14).add(" APRS2TAK ", HOT, true, true));
-        rows.add(indent(14).add("APRSdroid ► ATAK bridge", SUB));
+        rows.add(indent(14).add("APRS ► ATAK bridge", SUB));
         rows.add(indent(14).add(utcClock(), HOT));
         rows.add(indent(14).add(localClock(), SUB));
         rows.add(indent(14).add(fit((call.isEmpty() ? "NO CALLSIGN" : call) + "  ·  v" + versionName(), 30), SUB));
@@ -329,6 +331,8 @@ public class MainActivity extends AppCompatActivity {
         // STATUS panel
         List<TermView.Row> st = new ArrayList<>();
         st.add(label("BRIDGE").add(run ? "[RUNNING]" : "[STOPPED]", run ? HOT : ALERT));
+        st.add(atakLinkRow(run));
+        st.add(label("SOURCE").add(sourceName(BridgeService.source(this)), SEC0, false));
         st.add(label("SENT").add(BridgeService.forwarded + " stations", SEC0, false));
         if (BridgeService.lastTime > 0) {
             st.add(label("LAST").add(fit(BridgeService.lastCall, 12), STN)
@@ -351,10 +355,12 @@ public class MainActivity extends AppCompatActivity {
         // [O] OPEN
         int s1 = HrlTheme.sec(1);
         boolean hasAd = installed(APRSDROID_PKG);
+        boolean hasPp = installed(POCKETPACKET_PKG);
         boolean hasAtak = atakPkg() != null;
         List<TermView.Row> o = new ArrayList<>();
         o.add(item(s1, 1, "APRSdroid", hasAd ? SEC0 : DIM, hasAd ? null : "n/a", DIM, c -> openAprsdroid()));
         o.add(item(s1, 2, "ATAK", hasAtak ? SEC0 : DIM, hasAtak ? null : "n/a", DIM, c -> openAtak()));
+        o.add(item(s1, 3, "PocketPacket", hasPp ? SEC0 : DIM, hasPp ? null : "n/a", DIM, c -> openPocketPacket()));
         section(rows, s1, 'O', "OPEN", o);
 
         // [C] CONFIG
@@ -370,6 +376,7 @@ public class MainActivity extends AppCompatActivity {
         cf.add(item(s2, 4, "CRT scan lines", SEC0, crt ? "[ON]" : "[OFF]", crt ? HOT : DIM, c -> toggleCrt()));
         cf.add(item(s2, 5, "Auto-start bridge", SEC0, auto ? "[ON]" : "[OFF]", auto ? HOT : DIM, c -> toggleAuto()));
         cf.add(item(s2, 6, "Battery", SEC0, batOk ? "[OK]" : "[FIX]", batOk ? HOT : ALERT, c -> fixBattery()));
+        cf.add(item(s2, 7, "APRS source", SEC0, sourceName(BridgeService.source(this)), SUB, c -> cycleSource()));
         section(rows, s2, 'C', "CONFIG", cf);
 
         // [H] HELP
@@ -503,6 +510,8 @@ public class MainActivity extends AppCompatActivity {
             case "github": openUrl(GITHUB); break;
             case "release": openUrl(GITHUB_RELEASES); break;
             case "aprsdroid": openAprsdroid(); break;
+            case "pocketpacket": openPocketPacket(); break;
+            case "source": cycleSource(); break;
             case "atak": openAtak(); break;
             case "battery": fixBattery(); break;
             case "notif": fixNotifications(); break;
@@ -530,12 +539,36 @@ public class MainActivity extends AppCompatActivity {
 
     private List<Check> runChecks(boolean bridgeStarting) {
         List<Check> l = new ArrayList<>();
+        String src = BridgeService.source(this);
+        boolean useAd = !src.equals(BridgeService.SRC_POCKETPACKET);
+        boolean usePp = !src.equals(BridgeService.SRC_APRSDROID);
         boolean ad = installed(APRSDROID_PKG);
-        l.add(new Check("APRSdroid", ad ? "installed" : "not installed", ad ? ST_OK : ST_FAIL,
-                ad ? null : "aprsdroid"));
+        boolean pp = installed(POCKETPACKET_PKG);
+        l.add(new Check("APRS source", sourceName(src), ST_INFO, "source"));
+        if (src.equals(BridgeService.SRC_BOTH)) {
+            // either app will do
+            boolean any = ad || pp;
+            l.add(new Check("APRS app", ad && pp ? "both installed" : ad ? "APRSdroid" : pp ? "PocketPacket" : "none installed",
+                    any ? ST_OK : ST_FAIL, any ? null : "aprsdroid"));
+        } else if (useAd) {
+            l.add(new Check("APRSdroid", ad ? "installed" : "not installed", ad ? ST_OK : ST_FAIL,
+                    ad ? null : "aprsdroid"));
+        } else {
+            l.add(new Check("PocketPacket", pp ? "installed" : "not installed", pp ? ST_OK : ST_FAIL,
+                    pp ? null : "pocketpacket"));
+        }
         boolean atak = atakPkg() != null;
         l.add(new Check("ATAK", atak ? "installed" : "not found", atak ? ST_OK : ST_FAIL, atak ? null : "atak"));
         l.add(new Check("APRS iconset", "use test marker", ST_UNKNOWN, "test"));
+        if (BridgeService.running) {
+            int n = LocalTak.clients();
+            String err = LocalTak.error;
+            l.add(new Check("ATAK link", n > 0 ? "connected" : err != null ? "port 18087 busy"
+                    : LocalTak.listening() ? "not connected" : "starting",
+                    n > 0 ? ST_OK : ST_FAIL, n > 0 ? null : "help:atak"));
+        } else {
+            l.add(new Check("ATAK link", "bridge stopped", ST_FAIL, "startbridge"));
+        }
         boolean run = BridgeService.running || bridgeStarting;
         l.add(new Check("Bridge", BridgeService.running ? "running" : (bridgeStarting ? "starting" : "stopped"),
                 run ? ST_OK : ST_FAIL, run ? null : "startbridge"));
@@ -548,8 +581,14 @@ public class MainActivity extends AppCompatActivity {
         String call = prefs.getString(KEY_CALL, "");
         l.add(new Check("Callsign", call.isEmpty() ? "not set" : call, call.isEmpty() ? ST_INFO : ST_OK,
                 "callsign"));
-        long heard = BridgeService.lastHeard;
-        l.add(new Check("APRSdroid data", heard > 0 ? ago(heard) : "none yet", heard > 0 ? ST_OK : ST_INFO, null));
+        if (useAd) {
+            long h = BridgeService.lastHeardAprsdroid;
+            l.add(new Check("APRSdroid data", h > 0 ? ago(h) : "none yet", h > 0 ? ST_OK : ST_INFO, null));
+        }
+        if (usePp) {
+            long h = BridgeService.lastHeardPocket;
+            l.add(new Check("PocketPkt data", h > 0 ? ago(h) : "none yet", h > 0 ? ST_OK : ST_INFO, null));
+        }
         return l;
     }
 
@@ -627,7 +666,8 @@ public class MainActivity extends AppCompatActivity {
             String[] none = {
                     "No stations yet.",
                     "",
-                    "- Start APRSdroid and check its Log shows Received lines.",
+                    "- Start APRSdroid (check its Log shows Received lines), or PocketPacket in APRS mode.",
+                    "- Check APRS source (CONFIG 7) matches the app you use.",
                     "- Check the bridge is RUNNING on the main menu.",
                     "@check|Run system check",
             };
@@ -669,6 +709,7 @@ public class MainActivity extends AppCompatActivity {
                 c.add(label("FROM").add(s.source + " (object)", SEC0, false).noPress());
             }
             c.add(label("SYMBOL").add(s.symbol, SEC0, false).noPress());
+            if (s.via != null) c.add(label("VIA").add(s.via, SEC0, false).noPress());
             c.add(label("LAT").add(String.format(Locale.US, "%.5f", s.lat), SEC0, false).noPress());
             c.add(label("LON").add(String.format(Locale.US, "%.5f", s.lon), SEC0, false).noPress());
             c.add(label("FIRST").add(hms(s.first), SEC0, false).noPress());
@@ -870,6 +911,40 @@ public class MainActivity extends AppCompatActivity {
         render(false);
     }
 
+    /** STATUS line for the local TAK server link. */
+    private TermView.Row atakLinkRow(boolean run) {
+        TermView.Row r = label("ATAK");
+        if (!run) return r.add("[OFF]", DIM);
+        if (LocalTak.clients() > 0) return r.add("[LINKED]", HOT).add(" server 18087", SEC0, false);
+        if (LocalTak.error != null) return r.add("[ERROR]", ALERT).add(" port 18087 busy", SEC0, false);
+        return r.add("[WAITING]", ALERT).add(" add server, Help 5", SEC0, false);
+    }
+
+    static String sourceName(String s) {
+        switch (s) {
+            case BridgeService.SRC_APRSDROID: return "APRSdroid";
+            case BridgeService.SRC_POCKETPACKET: return "PocketPacket";
+            default: return "Both";
+        }
+    }
+
+    /** Both -> APRSdroid -> PocketPacket -> Both. */
+    private void cycleSource() {
+        String cur = BridgeService.source(this);
+        String next = cur.equals(BridgeService.SRC_BOTH) ? BridgeService.SRC_APRSDROID
+                : cur.equals(BridgeService.SRC_APRSDROID) ? BridgeService.SRC_POCKETPACKET : BridgeService.SRC_BOTH;
+        prefs.edit().putString(KEY_SOURCE, next).apply();
+        render(false);
+        showMessage(next.equals(BridgeService.SRC_BOTH) ? "Listening to APRSdroid and PocketPacket"
+                : "Listening to " + sourceName(next) + " only", HOT);
+    }
+
+    private void openPocketPacket() {
+        Intent i = getPackageManager().getLaunchIntentForPackage(POCKETPACKET_PKG);
+        if (i != null) startActivity(i);
+        else openUrl("https://github.com/BubsGarage");
+    }
+
     private void toggleAuto() {
         boolean a = !prefs.getBoolean(KEY_AUTOSTART, true);
         prefs.edit().putBoolean(KEY_AUTOSTART, a).apply();
@@ -891,7 +966,7 @@ public class MainActivity extends AppCompatActivity {
             lon = newest.lon;
             near = newest.call;
         } else {
-            showMessage("No position yet. Start APRSdroid and let it hear a station or send a beacon.", ALERT);
+            showMessage("No position yet. Start APRSdroid or PocketPacket and let it hear a station or send a beacon.", ALERT);
             return;
         }
         Location loc = new Location("aprs2tak");
@@ -902,9 +977,16 @@ public class MainActivity extends AppCompatActivity {
                         + "A yellow clover means: import the APRS iconset (Help 2).",
                 loc, new char[]{'/', '['}, 10);
         final String where = near;
-        Cot.send(xml, ok -> handler.post(() -> showMessage(ok
-                ? "Test sent ~100 m north of " + where + ". Look in ATAK."
-                : "Could not send the test marker.", ok ? HOT : ALERT)));
+        Cot.send(xml, ok -> handler.post(() -> {
+            if (LocalTak.clients() > 0) {
+                showMessage("Test sent ~100 m north of " + where + ". Look in ATAK.", HOT);
+            } else if (ok) {
+                showMessage("Sent to ATAK's 4242 input only. That needs Wi-Fi: add the APRS2TAK "
+                        + "server in ATAK (Help 5) to work without it.", ALERT);
+            } else {
+                showMessage("Could not send the test marker.", ALERT);
+            }
+        }));
     }
 
     private void editCallsign() {
@@ -998,7 +1080,7 @@ public class MainActivity extends AppCompatActivity {
     @SuppressWarnings("BatteryLife")
     private void fixBattery() {
         if (batteryOk()) {
-            showMessage("Already unrestricted. Check APRSdroid too (Help 5).", HOT);
+            showMessage("Already unrestricted. Check your APRS app too (Help 6).", HOT);
             return;
         }
         try {

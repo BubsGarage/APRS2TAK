@@ -4,16 +4,17 @@
 
     <!-- send CoT to ATAK over the phone's internal network (127.0.0.1) -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- keep running in the background while APRSdroid is receiving -->
+    <!-- keep running in the background while APRSdroid or PocketPacket is receiving -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- lets the Battery item ask Android to stop pausing the bridge -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- so the system check can see whether APRSdroid and ATAK are installed -->
+    <!-- so the system check can see whether APRSdroid, PocketPacket and ATAK are installed -->
     <queries>
         <package android:name="org.aprsdroid.app" />
+        <package android:name="com.bubsgarage.pocketpacket" />
         <package android:name="com.atakmap.app.civ" />
         <package android:name="com.atakmap.app" />
         <intent>
@@ -49,7 +50,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Forwards APRS positions from APRSdroid to ATAK" />
+                android:value="Forwards APRS positions from APRSdroid or PocketPacket to ATAK" />
         </service>
 
     </application>

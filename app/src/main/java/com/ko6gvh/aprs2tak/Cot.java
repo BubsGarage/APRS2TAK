@@ -14,7 +14,11 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Builds CoT events for ATAK and sends them to 127.0.0.1:4242/udp. Also APRS symbol parsing. */
+/**
+ * Builds CoT events for ATAK and sends them two ways: to ATAK's UDP input on 127.0.0.1:4242
+ * (only works while the phone has a network) and through the {@link LocalTak} server on
+ * 127.0.0.1:18087 (works with no network at all). Also APRS symbol parsing.
+ */
 final class Cot {
 
     private static final String TAG = "APRS2TAK";
@@ -40,6 +44,13 @@ final class Cot {
         final byte[] data = xml.getBytes(StandardCharsets.UTF_8);
         SENDER.execute(() -> {
             boolean ok = false;
+            // 1) the local TAK server: works with Wi-Fi and data off
+            try {
+                if (LocalTak.publish(xml) > 0) ok = true;
+            } catch (Exception e) {
+                Log.e(TAG, "Local TAK send failed", e);
+            }
+            // 2) ATAK's Default UDP input: only while the phone has a network, kept as a backup
             try {
                 if (socket == null) socket = new DatagramSocket();
                 socket.send(new DatagramPacket(data, data.length,
@@ -186,7 +197,7 @@ final class Cot {
         return ICONSET_UID + "/Alternate/A" + c3 + ".png";   // no overlay version: plain symbol
     }
 
-    private static String cotTime(long ms) {
+    static String cotTime(long ms) {
         SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
         f.setTimeZone(TimeZone.getTimeZone("UTC"));
         return f.format(new Date(ms));

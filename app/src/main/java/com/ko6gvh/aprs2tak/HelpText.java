@@ -13,8 +13,8 @@ package com.ko6gvh.aprs2tak;
  */
 final class HelpText {
 
-    static final String[] IDS = {"quick", "iconset", "aprsdroid", "atak", "battery", "trouble", "check", "about"};
-    static final String[] MENU = {"Quick start", "APRS symbols (iconset)", "APRSdroid setup", "ATAK setup",
+    static final String[] IDS = {"quick", "iconset", "aprsdroid", "pocketpacket", "atak", "battery", "trouble", "check", "about"};
+    static final String[] MENU = {"Quick start", "APRS symbols (iconset)", "APRSdroid setup", "PocketPacket setup", "ATAK setup",
             "Battery & background", "Troubleshooting", "System check", "About"};
 
     static String title(String id) {
@@ -22,6 +22,7 @@ final class HelpText {
             case "quick": return "QUICK START";
             case "iconset": return "APRS SYMBOLS";
             case "aprsdroid": return "APRSDROID SETUP";
+            case "pocketpacket": return "POCKETPACKET";
             case "atak": return "ATAK SETUP";
             case "battery": return "BATTERY";
             case "trouble": return "TROUBLESHOOT";
@@ -35,6 +36,7 @@ final class HelpText {
             case "quick": return "From zero to stations on the map";
             case "iconset": return "Real APRS symbols in ATAK";
             case "aprsdroid": return "Get APRSdroid hearing stations";
+            case "pocketpacket": return "The phone as the TNC, no APRSdroid";
             case "atak": return "How stations reach the map";
             case "battery": return "Keep the bridge running";
             case "trouble": return "Fixes, by symptom";
@@ -48,6 +50,7 @@ final class HelpText {
             case "quick": return QUICK;
             case "iconset": return ICONSET;
             case "aprsdroid": return APRSDROID;
+            case "pocketpacket": return POCKETPACKET;
             case "atak": return ATAK;
             case "battery": return BATTERY;
             case "trouble": return TROUBLE;
@@ -57,27 +60,32 @@ final class HelpText {
     }
 
     private static final String[] QUICK = {
-            "APRS2TAK puts the APRS stations that APRSdroid hears onto your ATAK map, "
+            "APRS2TAK puts the APRS stations that APRSdroid or PocketPacket hears onto your ATAK map, "
                     + "with their real APRS symbols. Everything runs on this phone: no internet, "
-                    + "no TAK server, no laptop and no ATAK plugin.",
+                    + "no outside TAK server, no laptop and no ATAK plugin.",
             "",
             "# WHAT YOU NEED",
             "- ATAK-CIV (Play Store or tak.gov)",
-            "- APRSdroid, set up and receiving APRS from a radio (DigiRig or audio cable, "
-                    + "Bluetooth TNC) or from APRS-IS over the internet",
+            "- An APRS app: APRSdroid (radio or APRS-IS over the internet), or PocketPacket "
+                    + "in APRS mode (radio through a DigiRig or Bluetooth TNC). See Help 3 and 4.",
             "- The APRS iconset file aprs-iconset.zip from the APRS2TAK GitHub release page",
             "",
             "# SETUP, ONE TIME",
             "1. Import the APRS iconset into ATAK. See Help 2.",
-            "2. Allow notifications for APRS2TAK when asked. The bridge shows a small "
+            "2. Add the APRS2TAK server in ATAK (127.0.0.1, TCP, port 18087). See Help 5. "
+                    + "This is what makes it work with Wi-Fi and data off.",
+            "3. Allow notifications for APRS2TAK when asked. The bridge shows a small "
                     + "notification while it runs.",
-            "3. Set APRS2TAK and APRSdroid to Unrestricted battery. See Help 5.",
-            "4. Optional: enter your callsign and SSID under CONFIG to hide your own beacon.",
+            "4. Set APRS2TAK and your APRS app to Unrestricted battery. See Help 6.",
+            "5. Optional: enter your callsign and SSID under CONFIG to hide your own beacon.",
             "",
             "# EVERY TIME",
             "1. Open APRS2TAK. The bridge starts by itself (CONFIG 5 turns that off).",
-            "2. Start APRSdroid as you normally do.",
-            "3. Open ATAK. Stations appear as APRSdroid hears them.",
+            "2. Start APRSdroid, or PocketPacket in APRS mode, as you normally do.",
+            "3. Open ATAK. Stations appear as they're heard.",
+            "",
+            "> CONFIG 7 (APRS source) picks which app APRS2TAK listens to: APRSdroid, "
+                    + "PocketPacket, or Both (the default).",
             "",
             "> First time? Tap Send test marker. A test station appears in ATAK about "
                     + "100 m north of you. If it shows a real APRS symbol, everything works.",
@@ -152,16 +160,60 @@ final class HelpText {
                     + "since ATAK already shows your position.",
     };
 
-    private static final String[] ATAK = {
-            "APRS2TAK sends each station to ATAK as a normal map marker, over the phone's "
-                    + "internal network (127.0.0.1, UDP port 4242). Nothing leaves the phone.",
+    private static final String[] POCKETPACKET = {
+            "PocketPacket is a Hamer Radio Labs app that does the radio work itself: its "
+                    + "built-in modem decodes APRS straight from a DigiRig (or a Bluetooth KISS TNC). "
+                    + "It shares every position it hears the same way APRSdroid does, so you don't "
+                    + "need APRSdroid at all.",
+            "@pocketpacket|Open PocketPacket",
             "",
-            "# THE ATAK INPUT",
-            "ATAK listens on port 4242 by default. To check:",
-            "1. ATAK menu, Settings, Network Preferences, Network Connection Preferences, "
-                    + "Manage Inputs.",
-            "2. The input named Default, 0.0.0.0:4242:udp, must be there and checked.",
-            "3. If it is missing, add a UDP input on port 4242.",
+            "# SETUP",
+            "1. In PocketPacket, tap MODE on the main screen to switch to APRS.",
+            "2. Tune the radio to 144.390 MHz. Squelch 0, VOX off.",
+            "3. In PocketPacket's APRS section, check Share with APRS2TAK is ON.",
+            "4. Start PocketPacket's monitor (MONITOR 1).",
+            "5. Here, set CONFIG 7 (APRS source) to PocketPacket or Both.",
+            "",
+            "# CHECK IT WORKS",
+            "- PocketPacket's APRS 1 (Stations heard) fills up as stations are decoded.",
+            "- The system check here shows PocketPkt data with a time once one arrives.",
+            "- Marker remarks in ATAK say APRS via PocketPacket.",
+            "",
+            "> Don't run APRSdroid and PocketPacket on the radio at the same time. Only one "
+                    + "app can have the DigiRig's audio.",
+            "",
+            "# YOUR OWN BEACON",
+            "PocketPacket tells APRS2TAK its APRS call when the monitor starts, so your own "
+                    + "beacons stay off the map by themselves. They still set the spot for the "
+                    + "test marker.",
+    };
+
+    private static final String[] ATAK = {
+            "APRS2TAK sends each station to ATAK as a normal map marker. Nothing leaves "
+                    + "the phone. It sends two ways at once:",
+            "- Its own small TAK server inside the phone (127.0.0.1, TCP port 18087). This works "
+                    + "with Wi-Fi and mobile data off. Set it up once, below.",
+            "- ATAK's Default input (UDP port 4242). ATAK only listens on it while the phone "
+                    + "has a network, so it's just a backup.",
+            "",
+            "# ADD THE APRS2TAK SERVER, ONE TIME",
+            "1. ATAK menu, Settings, Network Preferences, Manage Server Connections.",
+            "2. Tap the + (Add) button.",
+            "3. Name: APRS2TAK. Address: 127.0.0.1",
+            "4. Open Advanced options. Set the protocol to TCP (not SSL) and the port to 18087.",
+            "   Not 8087: ATAK uses that port itself.",
+            "5. No username, password or certificate. Save it and make sure it's checked.",
+            "6. With the bridge RUNNING, the connection turns green. STATUS here shows "
+                    + "ATAK [LINKED].",
+            "",
+            "! The server is only reachable from inside this phone. Other devices and "
+                    + "networks can't connect to it.",
+            "",
+            "> If you also use a real TAK server, keep it. ATAK can be connected to both.",
+            "",
+            "# THE BACKUP INPUT",
+            "1. ATAK menu, Settings, Network Preferences, Manage Inputs.",
+            "2. The input named Default, 0.0.0.0:4242:udp, should be there and checked.",
             "",
             "@atak|Open ATAK",
             "",
@@ -208,14 +260,19 @@ final class HelpText {
             "",
             "# NO STATIONS AT ALL",
             "Follow the chain, one link at a time:",
-            "1. APRSdroid's Log shows Received lines? If not, see Help 3: it is a radio problem.",
+            "1. APRSdroid's Log shows Received lines (or PocketPacket's Stations heard fills up)? If not, it is a radio problem (Help 3 or 4). Also check CONFIG 7 (APRS source) matches your app.",
             "2. STATUS SENT goes up here? If not, check the bridge is RUNNING and APRSdroid is "
                     + "really running (not paused by battery saving).",
-            "3. Send test marker shows in ATAK? If not, check ATAK's Default 4242 input (Help 4) "
-                    + "and that ATAK is open.",
+            "3. Send test marker shows in ATAK? If not, check STATUS shows ATAK [LINKED] "
+                    + "(Help 5) and that ATAK is open.",
             "",
             "# SENT GOES UP, BUT NOTHING IN ATAK",
-            "- Check ATAK's Default input, 0.0.0.0:4242:udp, is checked (Help 4).",
+            "- STATUS shows ATAK [WAITING]? ATAK isn't connected to the APRS2TAK server. "
+                    + "Add it, or check it's enabled (Help 5).",
+            "- Works on Wi-Fi but not without it? That's the same thing: without the server, "
+                    + "ATAK only hears APRS2TAK while the phone has a network.",
+            "- ATAK [ERROR]? Another app is using port 18087. Close it, then turn the bridge "
+                    + "off and on.",
             "- Close ATAK completely and open it again.",
             "- Send a test marker and look about 100 m north of your position.",
             "",
@@ -238,7 +295,7 @@ final class HelpText {
             "Change KEEP (CONFIG 2). Each station picks up the new time on its next beacon.",
             "",
             "# THE BRIDGE STOPS IN THE BACKGROUND",
-            "- Set APRS2TAK and APRSdroid to Unrestricted battery (Help 5).",
+            "- Set APRS2TAK and your APRS app to Unrestricted battery (Help 6).",
             "- Keep notifications allowed for APRS2TAK.",
             "",
             "# WRONG SYMBOL, OR NO OVERLAY LETTER",
@@ -257,7 +314,7 @@ final class HelpText {
     };
 
     private static final String[] ABOUT = {
-            "APRS2TAK shows APRS stations heard by APRSdroid on the ATAK map, with real APRS "
+            "APRS2TAK shows APRS stations heard by APRSdroid or PocketPacket on the ATAK map, with real APRS "
                     + "symbols. No plugin, no internet, no server.",
             "",
             "# HAMER RADIO LABS",
