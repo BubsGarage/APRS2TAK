@@ -39,6 +39,16 @@ radio ──► APRSdroid or PocketPacket (decodes APRS) ──► APRS2TAK ─�
 
 **First time?** Tap **BRIDGE → Send test marker**. A test station appears in ATAK about 100 m north of you. A real APRS symbol means everything works; a yellow clover means the iconset still needs importing.
 
+## Staying up to date
+
+APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner when a new version is out (**CONFIG 8** checks right away, **CONFIG 9** turns the daily check off). Tap it, download the APK and open it: it installs over the old version and keeps your settings. The check only reads GitHub's public release list and sends nothing about you or the phone.
+
+You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch `https://github.com/BubsGarage/APRS2TAK`, or click **Watch → Custom → Releases** on GitHub to get an email for each release.
+
+## New in 1.5
+
+- **Update check.** APRS2TAK tells you when a new version is on GitHub, with the release notes and a download button (CONFIG 8 and 9).
+
 ## New in 1.4
 
 - **Works with no network.** APRS2TAK now runs its own tiny TAK server inside the phone (127.0.0.1:18087, TCP). Add it once in ATAK (Install step 3) and stations show with Wi-Fi and mobile data off. Before, ATAK ignored APRS2TAK whenever the phone was offline.

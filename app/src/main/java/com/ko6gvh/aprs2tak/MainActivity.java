@@ -78,6 +78,18 @@ public class MainActivity extends AppCompatActivity {
 
     static final String GITHUB = "https://github.com/BubsGarage/APRS2TAK";
     static final String GITHUB_RELEASES = GITHUB + "/releases/latest";
+    static final String REPO = "BubsGarage/APRS2TAK";
+
+    // update check (GitHub releases)
+    static final String KEY_UPD_AUTO = "updAuto";       // check once a day when the app opens (default on)
+    static final String KEY_UPD_LAST = "updLast";       // when we last asked GitHub (ms)
+    static final String KEY_UPD_VER = "updVer";         // newest version GitHub has ("1.5")
+    static final String KEY_UPD_APK = "updApk";         // its APK download link
+    static final String KEY_UPD_PAGE = "updPage";       // its release page
+    static final String KEY_UPD_NOTES = "updNotes";     // its release notes
+    static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
+    private static final long UPD_EVERY = 24L * 3600 * 1000;
+    private boolean updChecking = false;
     static final String APRSDROID_PKG = "org.aprsdroid.app";
     static final String POCKETPACKET_PKG = "com.bubsgarage.pocketpacket";
     static final String[] ATAK_PKGS = {"com.atakmap.app.civ", "com.atakmap.app"};
@@ -213,6 +225,8 @@ public class MainActivity extends AppCompatActivity {
         if (!booting) render(false);
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
+        if (prefs.getBoolean(KEY_UPD_AUTO, true)
+                && System.currentTimeMillis() - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY) checkForUpdates(false);
     }
 
     @Override
@@ -239,6 +253,7 @@ public class MainActivity extends AppCompatActivity {
         else if (screen.equals("keep")) buildKeep(rows, imgs);
         else if (screen.equals("check")) buildCheck(rows, imgs);
         else if (screen.startsWith("help:")) buildHelp(rows, imgs, screen.substring(5));
+        else if (screen.equals("update")) buildUpdate(rows, imgs);
         else buildMain(rows, imgs);
         body.setTheme(theme, crt);
         body.setMinRows(0);
@@ -327,6 +342,14 @@ public class MainActivity extends AppCompatActivity {
         banner(rows, "APRS2TAK");
         rows.add(center("═══ by Bub's Garage ═══", SUB, true));
         rows.add(new TermView.Row());
+        String upd = updateVersion();
+        if (!upd.isEmpty() && !upd.equals(prefs.getString(KEY_UPD_SKIP, ""))) {
+            TermView.Row ur = center("► UPDATE v" + upd + " READY · TAP ◄", ALERT, true);
+            ur.tap = c -> go("update");
+            ur.pressTok = SEC0;
+            rows.add(ur);
+            rows.add(new TermView.Row());
+        }
 
         // STATUS panel
         List<TermView.Row> st = new ArrayList<>();
@@ -377,6 +400,14 @@ public class MainActivity extends AppCompatActivity {
         cf.add(item(s2, 5, "Auto-start bridge", SEC0, auto ? "[ON]" : "[OFF]", auto ? HOT : DIM, c -> toggleAuto()));
         cf.add(item(s2, 6, "Battery", SEC0, batOk ? "[OK]" : "[FIX]", batOk ? HOT : ALERT, c -> fixBattery()));
         cf.add(item(s2, 7, "APRS source", SEC0, sourceName(BridgeService.source(this)), SUB, c -> cycleSource()));
+        String uv = updateVersion();
+        cf.add(item(s2, 8, "Updates", SEC0, updChecking ? "[CHECKING]" : uv.isEmpty() ? "[CHECK]" : "[v" + uv + " NEW]",
+                uv.isEmpty() ? DIM : ALERT, c -> { if (updateVersion().isEmpty()) checkForUpdates(true); else go("update"); }));
+        boolean ua = prefs.getBoolean(KEY_UPD_AUTO, true);
+        cf.add(item(s2, 9, "Auto update check", SEC0, ua ? "[DAILY]" : "[OFF]", ua ? HOT : DIM, c -> {
+            prefs.edit().putBoolean(KEY_UPD_AUTO, !prefs.getBoolean(KEY_UPD_AUTO, true)).apply();
+            render(false);
+        }));
         section(rows, s2, 'C', "CONFIG", cf);
 
         // [H] HELP
@@ -1140,6 +1171,101 @@ public class MainActivity extends AppCompatActivity {
         Intent i = p == null ? null : getPackageManager().getLaunchIntentForPackage(p);
         if (i != null) startActivity(i);
         else showMessage("ATAK not found. Install ATAK-CIV from the Play Store.", ALERT);
+    }
+
+    // ================================================================ updates
+
+    /** Newest version on GitHub if it's newer than this one, else "". */
+    private String updateVersion() {
+        String v = prefs.getString(KEY_UPD_VER, "");
+        return !v.isEmpty() && UpdateCheck.isNewer(v, versionName()) ? v : "";
+    }
+
+    /** Asks GitHub in the background. Manual checks report every result; daily ones stay quiet unless there's news. */
+    private void checkForUpdates(boolean manual) {
+        if (updChecking) return;
+        updChecking = true;
+        if (manual) { showMessage("Checking GitHub for updates…", HOT); render(false); }
+        final String ua = "APRS2TAK/" + versionName() + " (Android)";
+        new Thread(() -> {
+            UpdateCheck.Release r = null;
+            String err = null;
+            try {
+                r = UpdateCheck.fetchLatest(REPO, ua);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "no internet?" : e.getMessage();
+            }
+            final UpdateCheck.Release rel = r;
+            final String error = err;
+            runOnUiThread(() -> {
+                updChecking = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (rel != null) {
+                    boolean wasNew = !updateVersion().equals(rel.version) || updateVersion().isEmpty();
+                    prefs.edit().putLong(KEY_UPD_LAST, System.currentTimeMillis())
+                            .putString(KEY_UPD_VER, rel.version).putString(KEY_UPD_APK, rel.apkUrl)
+                            .putString(KEY_UPD_PAGE, rel.page).putString(KEY_UPD_NOTES, rel.notes).apply();
+                    if (!updateVersion().isEmpty()) {
+                        if (manual || wasNew) showMessage("APRS2TAK v" + rel.version + " is out: CONFIG 8", ALERT);
+                        if (manual && !screen.equals("update")) { go("update"); return; }
+                    } else if (manual) {
+                        showMessage("You're up to date (v" + versionName() + ")", HOT);
+                    }
+                } else if (manual) {
+                    showMessage("Couldn't check: " + error, ALERT);
+                }
+                if (!booting) render(false);
+            });
+        }, "update-check").start();
+    }
+
+    private TermView.Row updButton(String label, int tok, Runnable action) {
+        TermView.Row r = new TermView.Row().add(" ► ", HOT).add("[ " + fit(label, W - 8) + " ]", tok);
+        r.tap = c -> action.run();
+        r.pressTok = SEC0;
+        return r;
+    }
+
+    private void buildUpdate(List<TermView.Row> rows, List<TermView.Img> imgs) {
+        String v = updateVersion();
+        pageHeader(rows, imgs, "UPDATE", v.isEmpty() ? "You have the newest version"
+                : "v" + v + " is out · you have v" + versionName());
+        List<TermView.Row> c = new ArrayList<>();
+        c.add(new TermView.Row());
+        if (v.isEmpty()) {
+            c.add(new TermView.Row().add("APRS2TAK v" + versionName() + " is the latest release.", SEC0));
+            c.add(new TermView.Row());
+            c.add(updButton("Check again", HOT, () -> checkForUpdates(true)));
+        } else {
+            final String apk = prefs.getString(KEY_UPD_APK, ""), page = prefs.getString(KEY_UPD_PAGE, "");
+            if (!apk.isEmpty()) c.add(updButton("Download v" + v + " APK", HOT, () -> {
+                showMessage("When it's downloaded, open it and tap Update", HOT);
+                openUrl(apk);
+            }));
+            c.add(updButton("Release page on GitHub", SEC0, () -> openUrl(page.isEmpty() ? GITHUB_RELEASES : page)));
+            final String ver = v;
+            c.add(updButton("Not now", DIM, () -> {
+                prefs.edit().putString(KEY_UPD_SKIP, ver).apply();
+                getOnBackPressedDispatcher().onBackPressed();
+            }));
+            c.add(new TermView.Row());
+            addWrapped(c, "Your settings stay put: the new version installs over this one.", "· ", HOT, SUB, false);
+            String notes = prefs.getString(KEY_UPD_NOTES, "");
+            if (!notes.isEmpty()) {
+                c.add(new TermView.Row());
+                c.add(new TermView.Row().add("WHAT'S NEW", HOT, true));
+                for (String l : notes.split("\\n")) {
+                    l = l.replace("**", "").replace("`", "").trim();
+                    if (l.isEmpty()) continue;
+                    if (l.startsWith("#")) c.add(new TermView.Row().add(fit(l.replaceAll("^#+\\s*", ""), W), SUB, true));
+                    else if (l.startsWith("- ") || l.startsWith("* ")) addWrapped(c, l.substring(2), "· ", HOT, SEC0, false);
+                    else for (String w : wrap(l, W)) c.add(new TermView.Row().add(w, SEC0));
+                }
+            }
+        }
+        c.add(new TermView.Row());
+        for (TermView.Row r : c) if (r.tap == null) r.noPress();
+        frame(rows, c);
     }
 
     private void openUrl(String url) {
