@@ -45,6 +45,10 @@ APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner w
 
 You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch `https://github.com/BubsGarage/APRS2TAK`, or click **Watch → Custom → Releases** on GitHub to get an email for each release.
 
+## New in 1.5.4
+
+- After an update, APRS2TAK says **Updated to vX** once at the bottom of the screen, so you know it worked.
+
 ## New in 1.5.3
 
 - **Updates install from inside the app.** No more browser downloads that get stuck: the Update page downloads the new version, shows progress, and opens Android's installer. If something goes wrong, there's still a button to download it in the browser.

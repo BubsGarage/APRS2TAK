@@ -93,6 +93,7 @@ public class MainActivity extends AppCompatActivity {
     static final String KEY_UPD_PAGE = "updPage";       // its release page
     static final String KEY_UPD_NOTES = "updNotes";     // its release notes
     static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
+    static final String KEY_RAN_VER = "ranVersion";     // version that last ran, to say "Updated to vX" once
     private static final long UPD_EVERY = 24L * 3600 * 1000;
     private boolean updChecking = false;
 
@@ -941,6 +942,24 @@ public class MainActivity extends AppCompatActivity {
         screen = "main";
         stack.clear();
         render(true);
+        announceUpdate();
+    }
+
+    /** The first time a new version runs, say so once at the bottom of the screen. */
+    private void announceUpdate() {
+        String now = versionName(), before = prefs.getString(KEY_RAN_VER, "");
+        if (now.equals(before)) return;
+        prefs.edit().putString(KEY_RAN_VER, now).apply();
+        if (!before.isEmpty()) {
+            if (UpdateCheck.isNewer(now, before)) showMessage("Updated to v" + now + " (from v" + before + ")", HOT);
+            return;
+        }
+        // nothing saved yet (updating from 1.5.3 or older): Android knows if this install was an update
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (pi.lastUpdateTime > pi.firstInstallTime + 1000) showMessage("Updated to v" + now, HOT);
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
     }
 
     // ================================================================ actions
