@@ -20,11 +20,11 @@ radio ──► APRSdroid or PocketPacket (decodes APRS) ──► APRS2TAK ─�
 
 - An Android phone with **ATAK-CIV** (Play Store or tak.gov)
 - An APRS app receiving APRS: **APRSdroid** (radio + audio interface such as a DigiRig, a Bluetooth TNC, or APRS-IS), or **PocketPacket** in APRS mode (DigiRig or Bluetooth KISS TNC, with its own built-in modem)
-- From the [latest release](https://github.com/BubsGarage/APRS2TAK/releases/latest): `APRS2TAK.apk` and `aprs-iconset.zip`
+- From the [latest release](https://github.com/BubsGarage/APRS2TAK/releases/latest): `APRS2TAK-<version>.apk` (for example `APRS2TAK-1.5.3.apk`) and `aprs-iconset.zip`
 
 ## Install
 
-1. **Install the app.** Copy `APRS2TAK.apk` to the phone and open it. Android will ask you to allow installing from that source (Files, Chrome, etc.); allow it.
+1. **Install the app.** Copy `APRS2TAK-<version>.apk` to the phone and open it. Android will ask you to allow installing from that source (Files, Chrome, etc.); allow it.
 2. **Import the APRS symbols into ATAK.** Copy `aprs-iconset.zip` to the phone (e.g. the Download folder). In ATAK: **☰ → Import → Local SD**, then pick `aprs-iconset.zip`. Restart ATAK. In Point Dropper you should now see an iconset named **APRS**.
 3. **Add the APRS2TAK server in ATAK (one time).** In ATAK: **Settings → Network Preferences → Manage Server Connections → +**. Name `APRS2TAK`, address `127.0.0.1`. Under **Advanced options**, set the protocol to **TCP** (not SSL) and the port to **18087**. No username, password or certificate. Save it and leave it checked. With the bridge running, the connection turns green and APRS2TAK's STATUS shows **ATAK [LINKED]**.
    - This server only listens inside the phone; other devices can't reach it. You can keep any real TAK server connection alongside it.
@@ -41,9 +41,18 @@ radio ──► APRSdroid or PocketPacket (decodes APRS) ──► APRS2TAK ─�
 
 ## Staying up to date
 
-APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner when a new version is out (**CONFIG 8** checks right away, **CONFIG 9** turns the daily check off). Tap it, download the APK and open it: it installs over the old version and keeps your settings. The check only reads GitHub's public release list and sends nothing about you or the phone.
+APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner when a new version is out (**CONFIG 8** checks right away, **CONFIG 9** turns the daily check off). Tap it, then **Download & install**: APRS2TAK downloads the new version itself (with a progress bar), checks it really is a newer APRS2TAK, and opens Android's installer. It installs over the old version and keeps your settings. The first time, Android asks you to allow APRS2TAK to install apps (**Allow from this source**). The check only reads GitHub's public release list and sends nothing about you or the phone.
 
 You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch `https://github.com/BubsGarage/APRS2TAK`, or click **Watch → Custom → Releases** on GitHub to get an email for each release.
+
+## New in 1.5.3
+
+- **Updates install from inside the app.** No more browser downloads that get stuck: the Update page downloads the new version, shows progress, and opens Android's installer. If something goes wrong, there's still a button to download it in the browser.
+- Release files are now named with their version, e.g. `APRS2TAK-1.5.3.apk`.
+
+## New in 1.5.2
+
+- Updated app icon: bigger HRL lettering with the stripes and an orange **2TAK**.
 
 ## New in 1.5.1
 

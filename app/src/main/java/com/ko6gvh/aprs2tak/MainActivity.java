@@ -18,6 +18,7 @@ import android.Manifest;
 import android.app.Dialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -48,6 +49,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -55,6 +57,8 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import java.io.File;
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -62,6 +66,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -90,6 +95,16 @@ public class MainActivity extends AppCompatActivity {
     static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
     private static final long UPD_EVERY = 24L * 3600 * 1000;
     private boolean updChecking = false;
+
+    // in-app update download: the app fetches the APK itself, then hands it to Android's installer
+    private static final int DL_IDLE = 0, DL_RUNNING = 1, DL_READY = 2, DL_FAILED = 3;
+    private int dlState = DL_IDLE;
+    private String dlVer = "";
+    private long dlDone = 0, dlTotal = -1, dlLastDraw = 0;
+    private String dlError = "";
+    private File dlFile = null;
+    private AtomicBoolean dlCancel = null;
+    private boolean installPending = false;     // waiting for "Allow from this source"
     static final String APRSDROID_PKG = "org.aprsdroid.app";
     static final String POCKETPACKET_PKG = "com.bubsgarage.pocketpacket";
     static final String[] ATAK_PKGS = {"com.atakmap.app.civ", "com.atakmap.app"};
@@ -227,6 +242,16 @@ public class MainActivity extends AppCompatActivity {
         handler.postDelayed(tick, 1000);
         if (prefs.getBoolean(KEY_UPD_AUTO, true)
                 && System.currentTimeMillis() - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY) checkForUpdates(false);
+        if (installPending && dlState == DL_READY) {
+            // back from Android's "Install unknown apps" screen
+            if (getPackageManager().canRequestPackageInstalls()) {
+                installUpdate();
+            } else {
+                installPending = false;
+                showMessage("Installing isn't allowed yet. Tap Install to try again.", ALERT);
+            }
+        }
+        if (dlState == DL_IDLE && updateVersion().isEmpty()) clearUpdateFiles();   // tidy up after updating
     }
 
     @Override
@@ -1225,6 +1250,151 @@ public class MainActivity extends AppCompatActivity {
         return r;
     }
 
+    /** Download / progress / install rows for the update page. */
+    private void addDownloadRows(List<TermView.Row> c, String v, String apk) {
+        boolean same = v.equals(dlVer);
+        if (dlState == DL_RUNNING && same) {
+            int pct = dlTotal > 0 ? (int) Math.min(100, dlDone * 100 / dlTotal) : -1;
+            c.add(new TermView.Row().add("Downloading v" + v + "  ", SEC0)
+                    .add(pct >= 0 ? pct + "%" : UpdateDownload.size(dlDone), HOT, true).noPress());
+            int bw = W - 2, fill = pct >= 0 ? pct * bw / 100 : 0;
+            c.add(new TermView.Row().add(rep('█', fill), HOT).add(rep('─', bw - fill), DIM).noPress());
+            if (dlTotal > 0) c.add(new TermView.Row()
+                    .add(UpdateDownload.size(dlDone) + " of " + UpdateDownload.size(dlTotal), SUB).noPress());
+            c.add(new TermView.Row().noPress());
+            c.add(updButton("Cancel download", DIM, () -> {
+                if (dlCancel != null) dlCancel.set(true);
+            }));
+        } else if (dlState == DL_READY && same) {
+            c.add(updButton("Install v" + v, HOT, this::installUpdate));
+        } else {
+            boolean failed = dlState == DL_FAILED && same;
+            if (failed) {
+                addWrapped(c, "Download failed: " + dlError, "! ", ALERT, ALERT, true);
+                c.add(new TermView.Row());
+            }
+            c.add(updButton((failed ? "Try again: " : "") + "Download & install v" + v, HOT,
+                    () -> startUpdateDownload(v, apk)));
+            if (failed) c.add(updButton("Download in the browser instead", SEC0, () -> {
+                showMessage("When it's downloaded, open it and tap Update", HOT);
+                openUrl(apk);
+            }));
+        }
+    }
+
+    private File updateDir() {
+        return new File(getCacheDir(), "updates");
+    }
+
+    private void clearUpdateFiles() {
+        File[] old = updateDir().listFiles();
+        if (old != null) for (File f : old) //noinspection ResultOfMethodCallIgnored
+            f.delete();
+    }
+
+    /** Downloads the update APK into the app's own storage, then opens Android's installer. */
+    private void startUpdateDownload(String ver, String url) {
+        if (dlState == DL_RUNNING) return;
+        clearUpdateFiles();
+        File dir = updateDir();
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        final File dest = new File(dir, "APRS2TAK-" + ver + ".apk");
+        final AtomicBoolean cancel = new AtomicBoolean(false);
+        dlVer = ver;
+        dlDone = 0;
+        dlTotal = -1;
+        dlError = "";
+        dlFile = dest;
+        dlCancel = cancel;
+        dlState = DL_RUNNING;
+        showMessage("Downloading APRS2TAK v" + ver + "…", HOT);
+        render(false);
+        final String ua = "APRS2TAK/" + versionName() + " (Android)";
+        new Thread(() -> {
+            String err = null;
+            try {
+                UpdateDownload.download(url, dest, ua, (done, total) -> runOnUiThread(() -> {
+                    if (dlCancel != cancel) return;
+                    dlDone = done;
+                    dlTotal = total;
+                    long now = System.currentTimeMillis();
+                    if (screen.equals("update") && now - dlLastDraw > 250) {
+                        dlLastDraw = now;
+                        render(false);
+                    }
+                }), cancel);
+                err = checkApk(dest);
+            } catch (IOException e) {
+                err = e.getMessage() == null ? "no internet?" : e.getMessage();
+            }
+            final String error = err;
+            runOnUiThread(() -> {
+                if (dlCancel != cancel) return;
+                if (cancel.get()) {
+                    dlState = DL_IDLE;
+                    //noinspection ResultOfMethodCallIgnored
+                    dest.delete();
+                    showMessage("Download cancelled", DIM);
+                } else if (error != null) {
+                    dlState = DL_FAILED;
+                    dlError = error;
+                    //noinspection ResultOfMethodCallIgnored
+                    dest.delete();
+                    showMessage("Update download failed", ALERT);
+                } else {
+                    dlState = DL_READY;
+                    installUpdate();
+                }
+                if (!isFinishing() && !booting) render(false);
+            });
+        }, "update-download").start();
+    }
+
+    /** Makes sure the download really is a newer APRS2TAK before offering it. Returns a problem, or null. */
+    private String checkApk(File f) {
+        PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+        if (pi == null) return "the file isn't a working app";
+        if (!getPackageName().equals(pi.packageName)) return "the file isn't APRS2TAK";
+        String v = pi.versionName == null ? "" : pi.versionName;
+        if (!UpdateCheck.isNewer(v, versionName())) return "the file (v" + v + ") isn't newer than this one";
+        return null;
+    }
+
+    /** Hands the downloaded APK to Android's installer, asking for install permission first if needed. */
+    private void installUpdate() {
+        if (dlFile == null || !dlFile.exists()) {
+            dlState = DL_IDLE;
+            showMessage("The download is gone. Download it again.", ALERT);
+            render(false);
+            return;
+        }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            installPending = true;
+            showMessage("Turn on Allow from this source, then come back", ALERT);
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                showMessage("Allow APRS2TAK to install apps in Android Settings", ALERT);
+            }
+            return;
+        }
+        installPending = false;
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", dlFile);
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            showMessage("Tap Update to install v" + dlVer, HOT);
+            startActivity(i);
+        } catch (Exception e) {
+            dlState = DL_FAILED;
+            dlError = "couldn't open Android's installer";
+            render(false);
+        }
+    }
+
     private void buildUpdate(List<TermView.Row> rows, List<TermView.Img> imgs) {
         String v = updateVersion();
         pageHeader(rows, imgs, "UPDATE", v.isEmpty() ? "You have the newest version"
@@ -1237,10 +1407,7 @@ public class MainActivity extends AppCompatActivity {
             c.add(updButton("Check again", HOT, () -> checkForUpdates(true)));
         } else {
             final String apk = prefs.getString(KEY_UPD_APK, ""), page = prefs.getString(KEY_UPD_PAGE, "");
-            if (!apk.isEmpty()) c.add(updButton("Download v" + v + " APK", HOT, () -> {
-                showMessage("When it's downloaded, open it and tap Update", HOT);
-                openUrl(apk);
-            }));
+            if (!apk.isEmpty()) addDownloadRows(c, v, apk);
             c.add(updButton("Release page on GitHub", SEC0, () -> openUrl(page.isEmpty() ? GITHUB_RELEASES : page)));
             final String ver = v;
             c.add(updButton("Not now", DIM, () -> {
@@ -1249,6 +1416,8 @@ public class MainActivity extends AppCompatActivity {
             }));
             c.add(new TermView.Row());
             addWrapped(c, "Your settings stay put: the new version installs over this one.", "· ", HOT, SUB, false);
+            addWrapped(c, "The first time, Android asks you to allow APRS2TAK to install apps. Turn on "
+                    + "Allow from this source, then come back.", "· ", HOT, SUB, false);
             String notes = prefs.getString(KEY_UPD_NOTES, "");
             if (!notes.isEmpty()) {
                 c.add(new TermView.Row());

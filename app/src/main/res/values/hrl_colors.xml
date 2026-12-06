@@ -1,3 +1,4 @@
 <resources>
     <color name="hrl_black">#FF000000</color>
+    <color name="hrl_icon_bg">#FF141414</color>
 </resources>
