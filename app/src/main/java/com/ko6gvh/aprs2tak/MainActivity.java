@@ -668,9 +668,8 @@ public class MainActivity extends AppCompatActivity {
                 fails == 0 ? "> Everything this app can check looks good." : "! " + fails + " problem"
                         + (fails == 1 ? "" : "s") + " found. Tap a [FAIL] line to fix it.",
                 "",
-                "This app can't see inside ATAK, so it can't check the APRS iconset or ATAK's "
-                        + "4242 input. The test marker checks both: a real APRS symbol in ATAK "
-                        + "means everything works.",
+                "This app can't see inside ATAK, so it can't check the APRS iconset. The test "
+                        + "marker does: a real APRS symbol in ATAK means everything works.",
                 "@test|Send test marker",
                 "@help:trouble|Troubleshooting",
         };
@@ -719,7 +718,7 @@ public class MainActivity extends AppCompatActivity {
                 c.add(r);
             }
             c.add(new TermView.Row());
-            String[] note = {"Tap a station for its details and raw packet. Yellow = heard in the last "
+            String[] note = {"Tap a station for its details and raw packet. Bright = heard in the last "
                     + "30 min, dim = older, grey = hidden (your callsign)."};
             for (TermView.Row r : helpRowsNoPad(note)) c.add(r);
         }

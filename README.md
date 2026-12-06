@@ -45,6 +45,11 @@ APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner w
 
 You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch `https://github.com/BubsGarage/APRS2TAK`, or click **Watch → Custom → Releases** on GitHub to get an email for each release.
 
+## New in 1.5.1
+
+- New app icon: the HRL badge with **2TAK** underneath, so it's easy to tell apart from PocketPacket.
+- Small help-text fixes and updated screenshots.
+
 ## New in 1.5
 
 - **Update check.** APRS2TAK tells you when a new version is on GitHub, with the release notes and a download button (CONFIG 8 and 9).

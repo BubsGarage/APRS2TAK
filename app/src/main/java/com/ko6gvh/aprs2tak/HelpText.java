@@ -200,8 +200,8 @@ final class HelpText {
             "1. ATAK menu, Settings, Network Preferences, Manage Server Connections.",
             "2. Tap the + (Add) button.",
             "3. Name: APRS2TAK. Address: 127.0.0.1",
-            "4. Open Advanced options. Set the protocol to TCP (not SSL) and the port to 18087.",
-            "   Not 8087: ATAK uses that port itself.",
+            "4. Open Advanced options. Set the protocol to TCP (not SSL) and the port to 18087 "
+                    + "(not 8087, which ATAK uses itself).",
             "5. No username, password or certificate. Save it and make sure it's checked.",
             "6. With the bridge RUNNING, the connection turns green. STATUS here shows "
                     + "ATAK [LINKED].",
