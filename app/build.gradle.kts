@@ -12,8 +12,8 @@ android {
         applicationId = "com.ko6gvh.aprs2tak"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.5.4"
+        versionCode = 11
+        versionName = "1.5.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -115,6 +115,7 @@ final class TermView extends View {
 
     private float charW = 10f, lineH = 20f, baseline = 16f, offX = 0f;
     private int pressed = -1;
+    private Tap pressedTap;      // the action of the row under the finger when it went down
 
     TermView(Context c, Typeface regular, Typeface bold) {
         super(c);
@@ -335,6 +336,7 @@ final class TermView extends View {
             case MotionEvent.ACTION_DOWN:
                 if (r >= 0 && r < rows.size() && rows.get(r).tap != null) {
                     pressed = r;
+                    pressedTap = rows.get(r).tap;
                     invalidate();
                     return true;
                 }
@@ -342,8 +344,11 @@ final class TermView extends View {
             case MotionEvent.ACTION_UP:
                 if (pressed >= 0) {
                     final int p = pressed;
-                    if (r == p && p < rows.size() && rows.get(p).tap != null) {
-                        final Tap tap = rows.get(p).tap;
+                    if (r == p && pressedTap != null) {
+                        // the screen redraws every second; use the action that was under the finger
+                        // when it went down, not whatever row is at that line now
+                        final Tap tap = pressedTap;
+                        pressedTap = null;
                         final int col = (int) ((e.getX() - offX) / charW);
                         // keep the inverse highlight visible briefly, like the DOS cursor
                         postDelayed(() -> {
@@ -353,6 +358,7 @@ final class TermView extends View {
                         }, 90);
                     } else {
                         pressed = -1;
+                        pressedTap = null;
                         invalidate();
                     }
                     performClick();
@@ -360,6 +366,7 @@ final class TermView extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 pressed = -1;
+                pressedTap = null;
                 invalidate();
                 return true;
             default:

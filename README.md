@@ -45,6 +45,15 @@ APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner w
 
 You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch `https://github.com/BubsGarage/APRS2TAK`, or click **Watch → Custom → Releases** on GitHub to get an email for each release.
 
+## New in 1.5.5
+
+Reliability fixes from a code review:
+- The built-in TAK server gives each ATAK connection its own queue, so a connection that stops reading can't freeze forwarding anymore; one that takes nothing for a minute is closed (ATAK reconnects by itself). Turning the bridge off and on quickly no longer leaves extra server threads behind.
+- Positions from other apps are checked before they go on the map (real coordinates, sensible callsign and packet lengths).
+- The station screens can't catch a station half-way through an update.
+- Updates: only https downloads, any download error ends the download (it can't get stuck on "Downloading"), and when the phone is offline the daily check waits an hour before trying again.
+- Tapping a row while the screen refreshes always opens the row you pressed.
+
 ## New in 1.5.4
 
 - After an update, APRS2TAK says **Updated to vX** once at the bottom of the screen, so you know it worked.

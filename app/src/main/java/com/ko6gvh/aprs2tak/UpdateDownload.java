@@ -73,9 +73,15 @@ public final class UpdateDownload {
 
     /** Opens the URL, following up to 5 redirects by hand (also across http/https, which Java won't). */
     private static HttpURLConnection open(String url, String userAgent) throws IOException {
-        String where = url;
+        String where = url == null ? "" : url;
+        if (!where.startsWith("https://")) throw new IOException("refusing a non-https download");
         for (int hop = 0; hop < 6; hop++) {
-            URL u = java.net.URI.create(where).toURL();
+            URL u;
+            try {
+                u = new java.net.URI(where).toURL();
+            } catch (java.net.URISyntaxException | IllegalArgumentException e) {
+                throw new IOException("bad download link");
+            }
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(10000);

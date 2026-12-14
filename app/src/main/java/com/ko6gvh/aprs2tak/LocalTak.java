@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,14 +33,23 @@ import java.util.regex.Pattern;
  * Every CoT event APRS2TAK makes is streamed to each connected ATAK. When ATAK connects (or
  * reconnects) it gets every marker that isn't stale yet, so the map fills right away.
  * ATAK's keep-alive pings (t-x-c-t) are answered so it doesn't drop the link.
+ *
+ * Each ATAK connection has its own small outgoing queue and writer thread, so a connection that
+ * stops reading can never hold up APRS2TAK's sending (or the other connections). A connection
+ * that hasn't accepted anything for a minute is closed; ATAK reconnects on its own.
+ *
+ * Every start() gets a new generation number; threads from an older start stop on their own,
+ * so turning the bridge off and on quickly never leaves extra threads behind.
  */
 final class LocalTak {
 
     private static final String TAG = "APRS2TAK";
     static final String HOST = "127.0.0.1";
     static final int PORT = 18087;
-    private static final int MAX_KEEP = 300;
+    private static final int MAX_KEEP = 300;          // markers kept for replay
+    private static final int QUEUE = 400;             // events waiting per connection
     private static final long KEEPALIVE_MS = 20_000;
+    private static final long STUCK_MS = 60_000;      // a connection that takes nothing for this long is closed
 
     private static final Object LOCK = new Object();
     private static final List<Client> CLIENTS = new ArrayList<>();
@@ -46,10 +57,9 @@ final class LocalTak {
     private static final LinkedHashMap<String, Kept> KEPT = new LinkedHashMap<>();
 
     private static ServerSocket server;
-    private static boolean starting;
-    private static boolean wanted;          // false once stop() is called
-    private static volatile Thread acceptThread, keepAliveThread;
-    static volatile String error = null;          // why the server couldn't start, if it didn't
+    private static int generation = 0;                // bumped by every start() and stop()
+    private static boolean running;                   // between start() and stop()
+    static volatile String error = null;              // why the server couldn't start, if it didn't
     static volatile long lastConnect = 0;
 
     private static final Pattern UID = Pattern.compile("<event[^>]*?\\suid=\"([^\"]*)\"");
@@ -72,63 +82,29 @@ final class LocalTak {
 
     /** Opens the server in the background (Android doesn't allow network calls on the main thread). */
     static void start() {
+        final int gen;
         synchronized (LOCK) {
-            wanted = true;
-            if (server != null || starting) return;
-            starting = true;
+            if (running) return;
+            running = true;
+            gen = ++generation;
+            error = null;
         }
-        Thread t = new Thread(() -> {
-            try {
-                ServerSocket s = new ServerSocket();
-                s.setReuseAddress(true);
-                s.bind(new InetSocketAddress(InetAddress.getByName(HOST), PORT));
-                synchronized (LOCK) {
-                    if (!wanted) {              // the bridge was stopped while we were opening
-                        s.close();
-                        return;
-                    }
-                    server = s;
-                    error = null;
-                }
-            } catch (IOException e) {
-                error = e.getMessage() == null ? "could not open port " + PORT : e.getMessage();
-                Log.e(TAG, "Local TAK server didn't start", e);
-                return;
-            } finally {
-                synchronized (LOCK) {
-                    starting = false;
-                }
-            }
-            keepAliveThread = new Thread(LocalTak::keepAliveLoop, "aprs2tak-tak-keepalive");
-            keepAliveThread.setDaemon(true);
-            keepAliveThread.start();
-            Log.d(TAG, "Local TAK server listening on " + HOST + ":" + PORT);
-            acceptLoop();
-        }, "aprs2tak-tak-accept");
+        Thread t = new Thread(() -> run(gen), "aprs2tak-tak-" + gen);
         t.setDaemon(true);
-        acceptThread = t;
         t.start();
     }
 
     static void stop() {
         List<Client> old;
         synchronized (LOCK) {
-            wanted = false;
-            if (server != null) {
-                try {
-                    server.close();
-                } catch (IOException ignored) {
-                }
-            }
+            running = false;
+            generation++;                       // every thread from the old start sees this and ends
+            closeQuietly(server);
             server = null;
             old = new ArrayList<>(CLIENTS);
             CLIENTS.clear();
         }
         for (Client c : old) c.close();
-        Thread k = keepAliveThread;
-        if (k != null) k.interrupt();
-        acceptThread = null;
-        keepAliveThread = null;
         Log.d(TAG, "Local TAK server stopped");
     }
 
@@ -144,9 +120,18 @@ final class LocalTak {
         }
     }
 
+    private static boolean current(int gen) {
+        synchronized (LOCK) {
+            return gen == generation;
+        }
+    }
+
     // ================================================================ sending
 
-    /** Streams one event to every connected ATAK and keeps it for replay. Returns clients reached. */
+    /**
+     * Queues one event for every connected ATAK and keeps it for replay. Never blocks on a socket.
+     * Returns how many connections it was queued for.
+     */
     static int publish(String xml) {
         String body = stripDeclaration(xml);
         keep(body);
@@ -155,7 +140,7 @@ final class LocalTak {
             now = new ArrayList<>(CLIENTS);
         }
         int sent = 0;
-        for (Client c : now) if (c.write(body)) sent++;
+        for (Client c : now) if (c.offer(body)) sent++;
         return sent;
     }
 
@@ -191,50 +176,95 @@ final class LocalTak {
         return out;
     }
 
-    // ================================================================ threads
+    // ================================================================ server threads
 
-    private static void acceptLoop() {
-        while (true) {
-            ServerSocket s;
-            synchronized (LOCK) {
-                s = server;
+    /** One start(): open the port, then accept connections until stop() or a newer start(). */
+    private static void run(int gen) {
+        ServerSocket s = null;
+        IOException failure = null;
+        // a quick bridge off/on can leave the previous server holding the port for a moment: retry briefly
+        for (int attempt = 0; attempt < 8 && s == null && current(gen); attempt++) {
+            if (attempt > 0) sleep(250);
+            try {
+                ServerSocket t = new ServerSocket();
+                t.setReuseAddress(true);
+                try {
+                    t.bind(new InetSocketAddress(InetAddress.getByName(HOST), PORT));
+                    s = t;
+                } catch (IOException e) {
+                    closeQuietly(t);
+                    throw e;
+                }
+            } catch (IOException e) {
+                failure = e;
             }
-            if (s == null || s.isClosed()) return;
+        }
+        if (s == null) {
+            IOException e = failure != null ? failure : new IOException("stopped");
+            if (current(gen)) {
+                error = e.getMessage() == null ? "could not open port " + PORT : e.getMessage();
+                synchronized (LOCK) {
+                    if (gen == generation) running = false;     // let a later start() try again
+                }
+            }
+            Log.e(TAG, "Local TAK server didn't start", e);
+            return;
+        }
+        synchronized (LOCK) {
+            if (gen != generation) {                // stopped while we were opening
+                closeQuietly(s);
+                return;
+            }
+            server = s;
+        }
+        Log.d(TAG, "Local TAK server listening on " + HOST + ":" + PORT);
+
+        Thread k = new Thread(() -> keepAliveLoop(gen), "aprs2tak-tak-keepalive-" + gen);
+        k.setDaemon(true);
+        k.start();
+
+        while (current(gen)) {
             try {
                 Socket sock = s.accept();
                 sock.setTcpNoDelay(true);
                 Client c = new Client(sock);
                 synchronized (LOCK) {
+                    if (gen != generation) {        // stopped while accepting
+                        c.close();
+                        return;
+                    }
                     CLIENTS.add(c);
                 }
                 lastConnect = System.currentTimeMillis();
                 Log.d(TAG, "ATAK connected to the local TAK server");
-                c.startReading();
-                for (String xml : replay()) c.write(xml);
+                for (String xml : replay()) c.offer(xml);
+                c.start();
             } catch (IOException e) {
-                if (!listening()) return;          // closed by stop()
+                if (!current(gen) || s.isClosed()) return;      // closed by stop()
                 Log.e(TAG, "Local TAK accept failed", e);
-                try {
-                    Thread.sleep(500);
-                } catch (InterruptedException ie) {
-                    return;
-                }
+                sleep(500);
             }
         }
     }
 
-    private static void keepAliveLoop() {
-        while (listening()) {
-            try {
-                Thread.sleep(KEEPALIVE_MS);
-            } catch (InterruptedException e) {
-                return;
-            }
+    /** Pings every connection now and then, and closes any connection that has stopped reading. */
+    private static void keepAliveLoop(int gen) {
+        while (current(gen)) {
+            if (!sleep(KEEPALIVE_MS)) return;
             List<Client> now;
             synchronized (LOCK) {
+                if (gen != generation) return;
                 now = new ArrayList<>(CLIENTS);
             }
-            for (Client c : now) c.write(pong());
+            long t = System.currentTimeMillis();
+            for (Client c : now) {
+                if (c.stuckSince(t) > STUCK_MS) {
+                    Log.d(TAG, "ATAK connection stopped reading; closing it");
+                    drop(c);
+                } else {
+                    c.offer(pong());
+                }
+            }
         }
     }
 
@@ -253,6 +283,10 @@ final class LocalTak {
         private final Socket sock;
         private final OutputStream out;
         private final InputStream in;
+        private final ArrayBlockingQueue<String> queue = new ArrayBlockingQueue<>(QUEUE);
+        private volatile boolean closed = false;
+        /** When the oldest waiting event was queued (0 = nothing waiting); used to spot a stuck reader. */
+        private volatile long waitingSince = 0;
 
         Client(Socket sock) throws IOException {
             this.sock = sock;
@@ -260,48 +294,73 @@ final class LocalTak {
             this.in = sock.getInputStream();
         }
 
-        void startReading() {
-            Thread t = new Thread(this::readLoop, "aprs2tak-tak-client");
-            t.setDaemon(true);
-            t.start();
+        void start() {
+            Thread r = new Thread(this::readLoop, "aprs2tak-tak-read");
+            r.setDaemon(true);
+            r.start();
+            Thread w = new Thread(this::writeLoop, "aprs2tak-tak-write");
+            w.setDaemon(true);
+            w.start();
+        }
+
+        /** Queues an event. If the queue is full, the oldest waiting event is dropped. */
+        boolean offer(String xml) {
+            if (closed) return false;
+            synchronized (queue) {
+                if (waitingSince == 0) waitingSince = System.currentTimeMillis();
+                while (!queue.offer(xml)) queue.poll();
+            }
+            return true;
+        }
+
+        long stuckSince(long now) {
+            long w = waitingSince;
+            return w == 0 ? 0 : now - w;
+        }
+
+        private void writeLoop() {
+            try {
+                while (!closed) {
+                    String xml = queue.poll(1, TimeUnit.SECONDS);
+                    if (xml == null) continue;
+                    out.write(xml.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    synchronized (queue) {
+                        waitingSince = queue.isEmpty() ? 0 : System.currentTimeMillis();
+                    }
+                }
+            } catch (IOException | InterruptedException ignored) {
+            }
+            drop(this);
         }
 
         /** ATAK sends its own position and pings; we only need to answer the pings. */
         private void readLoop() {
             byte[] buf = new byte[4096];
             StringBuilder pending = new StringBuilder();
+            final String ping = "\"t-x-c-t\"";
             try {
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     pending.append(new String(buf, 0, n, StandardCharsets.UTF_8));
-                    int end;
-                    while ((end = pending.indexOf("</event>")) >= 0) {
-                        String ev = pending.substring(0, end);
-                        pending.delete(0, end + 8);
-                        if (ev.contains("type=\"t-x-c-t\"")) write(pong());
+                    int i;
+                    while ((i = pending.indexOf(ping)) >= 0) {   // works for <event .../> too
+                        offer(pong());
+                        pending.delete(0, i + ping.length());
                     }
-                    // an event with no </event> (self-closing, or junk): don't let it grow forever
-                    if (pending.length() > 65536) pending.setLength(0);
+                    // keep only a short tail, in case a ping is split between two reads
+                    if (pending.length() > 64) pending.delete(0, pending.length() - 64);
                 }
             } catch (IOException ignored) {
             }
             drop(this);
         }
 
-        synchronized boolean write(String xml) {
-            try {
-                out.write(xml.getBytes(StandardCharsets.UTF_8));
-                out.flush();
-                return true;
-            } catch (IOException e) {
-                new Thread(() -> drop(this)).start();
-                return false;
-            }
-        }
-
         void close() {
+            closed = true;
+            queue.clear();
             try {
-                sock.close();
+                sock.close();                  // also unblocks a write that's stuck
             } catch (IOException ignored) {
             }
         }
@@ -335,6 +394,23 @@ final class LocalTak {
             return d == null ? 0 : d.getTime();
         } catch (Exception e) {
             return 0;
+        }
+    }
+
+    private static boolean sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    private static void closeQuietly(ServerSocket s) {
+        if (s == null) return;
+        try {
+            s.close();
+        } catch (IOException ignored) {
         }
     }
 }

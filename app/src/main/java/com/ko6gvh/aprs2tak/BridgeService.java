@@ -43,6 +43,13 @@ public class BridgeService extends Service {
     static final String SRC_APRSDROID = "aprsdroid", SRC_POCKETPACKET = "pocketpacket", SRC_BOTH = "both";
     private static final String CHANNEL_ID = "bridge";
     private static final int MAX_RECENT = 200;
+    private static final int MAX_CALL = 16;       // APRS callsigns and object names are 9 or fewer
+    private static final int MAX_PACKET = 512;    // a whole APRS packet is far shorter
+
+    static boolean validPosition(double lat, double lon) {
+        return !Double.isNaN(lat) && !Double.isNaN(lon) && !Double.isInfinite(lat) && !Double.isInfinite(lon)
+                && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 && !(lat == 0 && lon == 0);
+    }
 
     /** One station heard by APRSdroid. */
     static final class Station {
@@ -55,6 +62,23 @@ public class BridgeService extends Service {
         long first, last;
         int count;
         boolean hidden;   // own beacon, not sent to ATAK
+
+        /** The UI gets copies, so it never sees a station half-way through an update. */
+        Station copy() {
+            Station s = new Station();
+            s.call = call;
+            s.source = source;
+            s.via = via;
+            s.symbol = symbol;
+            s.packet = packet;
+            s.lat = lat;
+            s.lon = lon;
+            s.first = first;
+            s.last = last;
+            s.count = count;
+            s.hidden = hidden;
+            return s;
+        }
     }
 
     // status shown in the app
@@ -105,10 +129,12 @@ public class BridgeService extends Service {
         return SRC_BOTH.equals(s) || (pocket ? SRC_POCKETPACKET : SRC_APRSDROID).equals(s);
     }
 
-    /** Newest first, copy. */
+    /** Newest first, copies. */
     static List<Station> recent() {
         synchronized (RECENT) {
-            return new ArrayList<>(RECENT);
+            List<Station> out = new ArrayList<>(RECENT.size());
+            for (Station s : RECENT) out.add(s.copy());
+            return out;
         }
     }
 
@@ -122,7 +148,7 @@ public class BridgeService extends Service {
 
     static Station newestWithPosition() {
         synchronized (RECENT) {
-            return RECENT.isEmpty() ? null : RECENT.get(0);
+            return RECENT.isEmpty() ? null : RECENT.get(0).copy();
         }
     }
 
@@ -199,8 +225,15 @@ public class BridgeService extends Service {
         String packet = intent.getStringExtra("packet");
         Location loc = intent.getParcelableExtra("location");
         if (callsign == null || loc == null) return;
-        callsign = callsign.trim();
-        if (callsign.isEmpty()) return;
+        // Any app on the phone can send these broadcasts, so only take values that make sense.
+        callsign = Cot.clean(callsign).trim();
+        if (callsign.isEmpty() || callsign.length() > MAX_CALL) return;
+        if (!validPosition(loc.getLatitude(), loc.getLongitude())) return;
+        if (source != null) {
+            source = Cot.clean(source).trim();
+            if (source.isEmpty() || source.length() > MAX_CALL) source = null;
+        }
+        if (packet != null && packet.length() > MAX_PACKET) packet = packet.substring(0, MAX_PACKET);
         lastHeard = System.currentTimeMillis();
         if (via.equals("PocketPacket")) lastHeardPocket = lastHeard;
         else lastHeardAprsdroid = lastHeard;

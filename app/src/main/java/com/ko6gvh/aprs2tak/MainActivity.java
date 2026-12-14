@@ -88,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
     // update check (GitHub releases)
     static final String KEY_UPD_AUTO = "updAuto";       // check once a day when the app opens (default on)
     static final String KEY_UPD_LAST = "updLast";       // when we last asked GitHub (ms)
+    static final String KEY_UPD_TRY = "updTry";         // when we last tried, even if it failed (ms)
     static final String KEY_UPD_VER = "updVer";         // newest version GitHub has ("1.5")
     static final String KEY_UPD_APK = "updApk";         // its APK download link
     static final String KEY_UPD_PAGE = "updPage";       // its release page
@@ -95,6 +96,7 @@ public class MainActivity extends AppCompatActivity {
     static final String KEY_UPD_SKIP = "updSkip";       // "Not now" hides the main-screen banner for this version
     static final String KEY_RAN_VER = "ranVersion";     // version that last ran, to say "Updated to vX" once
     private static final long UPD_EVERY = 24L * 3600 * 1000;
+    private static final long UPD_RETRY = 3600L * 1000;     // after a failed check (offline), wait an hour
     private boolean updChecking = false;
 
     // in-app update download: the app fetches the APK itself, then hands it to Android's installer
@@ -241,8 +243,10 @@ public class MainActivity extends AppCompatActivity {
         if (!booting) render(false);
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 1000);
+        long nowMs = System.currentTimeMillis();
         if (prefs.getBoolean(KEY_UPD_AUTO, true)
-                && System.currentTimeMillis() - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY) checkForUpdates(false);
+                && nowMs - prefs.getLong(KEY_UPD_LAST, 0) > UPD_EVERY
+                && nowMs - prefs.getLong(KEY_UPD_TRY, 0) > UPD_RETRY) checkForUpdates(false);
         if (installPending && dlState == DL_READY) {
             // back from Android's "Install unknown apps" screen
             if (getPackageManager().canRequestPackageInstalls()) {
@@ -1228,6 +1232,7 @@ public class MainActivity extends AppCompatActivity {
     private void checkForUpdates(boolean manual) {
         if (updChecking) return;
         updChecking = true;
+        prefs.edit().putLong(KEY_UPD_TRY, System.currentTimeMillis()).apply();
         if (manual) { showMessage("Checking GitHub for updates…", HOT); render(false); }
         final String ua = "APRS2TAK/" + versionName() + " (Android)";
         new Thread(() -> {
@@ -1344,7 +1349,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }), cancel);
                 err = checkApk(dest);
-            } catch (IOException e) {
+            } catch (Exception e) {      // anything at all: never leave the page stuck on "Downloading"
                 err = e.getMessage() == null ? "no internet?" : e.getMessage();
             }
             final String error = err;
@@ -1465,13 +1470,18 @@ public class MainActivity extends AppCompatActivity {
 
     // ================================================================ small helpers
 
+    private String cachedVersion;
+
+    /** This app's version; looked up once (the screen asks every second). */
     private String versionName() {
+        if (cachedVersion != null) return cachedVersion;
         try {
             String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return v == null ? "?" : v;
+            cachedVersion = v == null ? "?" : v;
         } catch (PackageManager.NameNotFoundException e) {
             return "?";
         }
+        return cachedVersion;
     }
 
     private int dp(int v) {

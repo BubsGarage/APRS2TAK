@@ -82,9 +82,16 @@ public final class UpdateCheck {
         return r;
     }
 
-    /** "v1.0.2" → "1.0.2", "PocketPacket-1.1" → "1.1". */
+    private static final java.util.regex.Pattern DOTTED = java.util.regex.Pattern.compile("\\d+(?:\\.\\d+)+");
+
+    /**
+     * "v1.0.2" → "1.0.2", "PocketPacket-1.1" → "1.1", "APRS2TAK-1.5.4" → "1.5.4" (not "2TAK…").
+     * Takes the first dotted number in the tag; a tag with none ("v2") falls back to its first digits.
+     */
     public static String clean(String tag) {
         String t = tag == null ? "" : tag.trim();
+        java.util.regex.Matcher m = DOTTED.matcher(t);
+        if (m.find()) return t.substring(m.start());
         int i = 0;
         while (i < t.length() && !Character.isDigit(t.charAt(i))) i++;
         return t.substring(i);
