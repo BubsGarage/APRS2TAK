@@ -258,8 +258,9 @@ public class BridgeService extends Service {
         }
         if (packet != null) remarks.append("\n").append(packet);
 
-        String xml = Cot.build("APRS." + callsign.replaceAll("\\s+", "_"), callsign,
-                remarks.toString(), loc, sym, staleMinutes);
+        String uid = "APRS." + callsign.replaceAll("\\s+", "_");
+        String xml = Cot.build(uid, callsign, remarks.toString(), loc, sym, staleMinutes);
+        MeshCast.send(this, uid, xml, loc.getLatitude(), loc.getLongitude(), false);   // if "Share on mesh" is on
         final String call = callsign;
         Cot.send(xml, ok -> {
             if (!ok) return;

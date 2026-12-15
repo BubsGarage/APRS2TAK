@@ -385,6 +385,7 @@ public class MainActivity extends AppCompatActivity {
         List<TermView.Row> st = new ArrayList<>();
         st.add(label("BRIDGE").add(run ? "[RUNNING]" : "[STOPPED]", run ? HOT : ALERT));
         st.add(atakLinkRow(run));
+        st.add(meshRow());
         st.add(label("SOURCE").add(sourceName(BridgeService.source(this)), SEC0, false));
         st.add(label("SENT").add(BridgeService.forwarded + " stations", SEC0, false));
         if (BridgeService.lastTime > 0) {
@@ -403,6 +404,9 @@ public class MainActivity extends AppCompatActivity {
         b.add(item(s0, 1, "Bridge", SEC0, run ? "[RUNNING]" : "[OFF]", run ? HOT : DIM, c -> toggleBridge()));
         b.add(item(s0, 2, "Send test marker", SEC0, null, HOT, c -> sendTestMarker()));
         b.add(item(s0, 3, "Recent stations", SEC0, "[" + BridgeService.stationCount() + "]", HOT, c -> go("stations")));
+        boolean mesh = MeshCast.enabled(this);
+        b.add(item(s0, 4, "Share on mesh", SEC0, mesh ? "[ON]" : "[OFF]", mesh ? HOT : DIM, c -> toggleMesh()));
+        b.add(item(s0, 5, "Mesh address", SEC0, MeshCast.address(this), SUB, c -> editMesh()));
         section(rows, s0, 'B', "BRIDGE", b);
 
         // [O] OPEN
@@ -578,6 +582,8 @@ public class MainActivity extends AppCompatActivity {
             case "notif": fixNotifications(); break;
             case "startbridge": startBridge(); handler.postDelayed(() -> render(false), 400); break;
             case "callsign": editCallsign(); break;
+            case "mesh": toggleMesh(); break;
+            case "meshaddr": editMesh(); break;
             default:
                 if (a.startsWith("help:")) go(a);
                 break;
@@ -629,6 +635,15 @@ public class MainActivity extends AppCompatActivity {
                     n > 0 ? ST_OK : ST_FAIL, n > 0 ? null : "help:atak"));
         } else {
             l.add(new Check("ATAK link", "bridge stopped", ST_FAIL, "startbridge"));
+        }
+        if (!MeshCast.enabled(this)) {
+            l.add(new Check("Mesh share", "off", ST_INFO, "mesh"));
+        } else if (!MeshCast.permissionOk(this)) {
+            l.add(new Check("Mesh share", "no permission", ST_FAIL, "mesh"));
+        } else {
+            String ifc = MeshCast.findInterface(this);
+            l.add(new Check("Mesh share", ifc == null ? "no Wi-Fi" : "on, " + ifc, ifc == null ? ST_FAIL : ST_OK,
+                    ifc == null ? "help:atak" : null));
         }
         boolean run = BridgeService.running || bridgeStarting;
         l.add(new Check("Bridge", BridgeService.running ? "running" : (bridgeStarting ? "starting" : "stopped"),
@@ -989,6 +1004,161 @@ public class MainActivity extends AppCompatActivity {
         render(false);
     }
 
+    // ---------------------------------------------------------------- share on mesh (multicast)
+
+    private static final int REQ_LOCAL_NETWORK = 2;
+
+    /** STATUS line for "Share on mesh". */
+    private TermView.Row meshRow() {
+        TermView.Row r = label("MESH");
+        if (!MeshCast.enabled(this)) return r.add("[OFF]", DIM).add(" share: BRIDGE 4", SEC0, false);
+        if (!MeshCast.permissionOk(this)) return r.add("[NO PERMISSION]", ALERT).add(" BRIDGE 4", SEC0, false);
+        String ifc = MeshCast.findInterface(this);
+        if (ifc == null) return r.add("[NO WI-FI]", ALERT).add(" join the mesh", SEC0, false);
+        String err = MeshCast.error;
+        if (err != null && !err.equals("no Wi-Fi")) return r.add("[ERROR]", ALERT).add(" " + fit(err, 20), SEC0, false);
+        return r.add("[ON]", HOT).add(" " + ifc + " · " + MeshCast.sent + " sent", SEC0, false);
+    }
+
+    private void toggleMesh() {
+        boolean on = !MeshCast.enabled(this);
+        if (on && !MeshCast.permissionOk(this)) {
+            // Android 17+: ask before using the local network; finish in onRequestPermissionsResult
+            ActivityCompat.requestPermissions(this, new String[]{MeshCast.PERM_LOCAL_NETWORK}, REQ_LOCAL_NETWORK);
+            return;
+        }
+        setMesh(on);
+    }
+
+    private void setMesh(boolean on) {
+        prefs.edit().putBoolean(MeshCast.KEY_ON, on).apply();
+        render(false);
+        if (!on) {
+            showMessage("Not sharing on the mesh", DIM);
+        } else if (MeshCast.findInterface(this) == null) {
+            showMessage("Sharing on, but no Wi-Fi: join the mesh's Wi-Fi", ALERT);
+        } else {
+            showMessage("Sharing stations to " + MeshCast.address(this) + " (Send test marker to try it)", HOT);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code != REQ_LOCAL_NETWORK) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            setMesh(true);
+        } else {
+            showMessage("Share on mesh needs the Nearby devices permission (Android Settings, Apps, APRS2TAK)", ALERT);
+        }
+    }
+
+    private void editMesh() {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.BLACK);
+        int p = dp(8);
+        box.setPadding(p, p, p, p);
+
+        TermView top = new TermView(this, regular, bold);
+        List<TermView.Row> tr = new ArrayList<>();
+        tr.add(new TermView.Row().add("╭─ MESH ADDRESS " + rep('─', COLS - 17) + "╮", SEC0));
+        String info = "Where Share on mesh sends each station. ATAK's SA multicast, " + MeshCast.DEFAULT_ADDR
+                + ", reaches every ATAK on the network. TTL is how many network hops it may cross: 1 is "
+                + "right for one network or a batman-adv mesh.";
+        for (String w : wrap(info, COLS - 4)) {
+            tr.add(new TermView.Row().add("│ ", SEC0).add(pad(w, COLS - 4), SEC0, false).add(" │", SEC0));
+        }
+        tr.add(new TermView.Row().add("╰" + rep('─', COLS - 2) + "╯", SEC0));
+        top.setTheme(theme, false);
+        top.setContent(tr, null);
+        box.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final EditText addr = meshField(MeshCast.DEFAULT_ADDR, MeshCast.address(this), 21);
+        final EditText ttl = meshField("TTL " + MeshCast.DEFAULT_TTL, String.valueOf(MeshCast.ttl(this)), 2);
+        ttl.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(4), dp(10), dp(4), dp(4));
+        box.addView(addr, lp);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.setMargins(dp(4), dp(4), dp(4), dp(10));
+        box.addView(ttl, lp2);
+
+        TermView buttons = new TermView(this, regular, bold);
+        List<TermView.Row> br = new ArrayList<>();
+        TermView.Row save = new TermView.Row().add(" ► ", HOT).add("[ SAVE ]", HOT);
+        save.tap = c -> {
+            String a = addr.getText().toString().trim();
+            int t;
+            try {
+                t = Integer.parseInt(ttl.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                t = -1;
+            }
+            if (!MeshCast.validAddress(a)) {
+                showMessage("Use a multicast address and port, like " + MeshCast.DEFAULT_ADDR, ALERT);
+                return;
+            }
+            if (t < 1 || t > 32) {
+                showMessage("TTL must be 1 to 32", ALERT);
+                return;
+            }
+            prefs.edit().putString(MeshCast.KEY_ADDR, a).putInt(MeshCast.KEY_TTL, t).apply();
+            d.dismiss();
+            render(false);
+            showMessage("Mesh address " + a + ", TTL " + t, HOT);
+        };
+        TermView.Row def = new TermView.Row().add(" ► ", HOT).add("[ DEFAULT ]", SEC0);
+        def.tap = c -> {
+            addr.setText(MeshCast.DEFAULT_ADDR);
+            ttl.setText(String.valueOf(MeshCast.DEFAULT_TTL));
+        };
+        TermView.Row cancel = new TermView.Row().add(" ► ", HOT).add("[ CANCEL ]", DIM);
+        cancel.tap = c -> d.dismiss();
+        br.add(save);
+        br.add(def);
+        br.add(cancel);
+        buttons.setTheme(theme, false);
+        buttons.setContent(br, null);
+        box.addView(buttons, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        d.setContentView(box);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        }
+        d.show();
+        addr.requestFocus();
+    }
+
+    private EditText meshField(String hint, String value, int maxLen) {
+        EditText e = new EditText(this);
+        e.setTypeface(bold);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        e.setTextColor(theme.color(HOT));
+        e.setHintTextColor(theme.color(DIM));
+        e.setHint(hint);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLen)});
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.BLACK);
+        bg.setStroke(dp(2), theme.color(SEC0));
+        e.setBackground(bg);
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        e.setText(value);
+        e.setSelection(e.getText().length());
+        return e;
+    }
+
     /** STATUS line for the local TAK server link. */
     private TermView.Row atakLinkRow(boolean run) {
         TermView.Row r = label("ATAK");
@@ -1055,9 +1225,11 @@ public class MainActivity extends AppCompatActivity {
                         + "A yellow clover means: import the APRS iconset (Help 2).",
                 loc, new char[]{'/', '['}, 10);
         final String where = near;
+        final boolean mesh = MeshCast.send(this, "APRS2TAK.TEST", xml, loc.getLatitude(), loc.getLongitude(), true);
         Cot.send(xml, ok -> handler.post(() -> {
             if (LocalTak.clients() > 0) {
-                showMessage("Test sent ~100 m north of " + where + ". Look in ATAK.", HOT);
+                showMessage("Test sent ~100 m north of " + where + (mesh ? ", and to the mesh" : "")
+                        + ". Look in ATAK.", HOT);
             } else if (ok) {
                 showMessage("Sent to ATAK's 4242 input only. That needs Wi-Fi: add the APRS2TAK "
                         + "server in ATAK (Help 5) to work without it.", ALERT);

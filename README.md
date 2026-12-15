@@ -45,6 +45,10 @@ APRS2TAK checks this repo's releases once a day and shows an **UPDATE** banner w
 
 You can also let [Obtainium](https://github.com/ImranR98/Obtainium) watch `https://github.com/BubsGarage/APRS2TAK`, or click **Watch → Custom → Releases** on GitHub to get an email for each release.
 
+## New in 1.6.0
+
+- **Share on mesh (BRIDGE 4, off by default).** Also sends every station as CoT over UDP multicast, by default to ATAK's SA multicast group `239.2.3.1:6969`. Every ATAK on the same network (an OpenMANET or other batman-adv mesh, for example) then sees the APRS stations live, with no TAK server. BRIDGE 5 sets the address, port and TTL (1 by default: one network or a batman-adv mesh). It only uses Wi-Fi or Ethernet, never mobile data; each station goes out at most every 30 seconds unless it moved; and the test marker goes out too. On Android 17, turning it on asks for the Nearby devices (local network) permission. Thanks to Ethan for the idea.
+
 ## New in 1.5.5
 
 Reliability fixes from a code review:

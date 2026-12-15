@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- lets the Update page install a new APRS2TAK it downloaded (Android asks you once) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- "Share on mesh": find the Wi-Fi network to send multicast on, and (Android 17+) permission to use it -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <!-- so the system check can see whether APRSdroid, PocketPacket and ATAK are installed -->
     <queries>

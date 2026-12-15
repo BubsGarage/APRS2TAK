@@ -224,6 +224,22 @@ final class HelpText {
             "- To find one station: Overlay Manager (the layers icon), then search.",
             "- Markers normally stay on this phone. They are not part of your TAK team.",
             "",
+            "# SHARE WITH A MESH (OPTIONAL)",
+            "Normally stations only show in this phone's ATAK. If your ATAK devices share a "
+                    + "network, like an OpenMANET or other batman-adv mesh, APRS2TAK can also send "
+                    + "every station to ATAK's SA multicast, so every ATAK on it sees them. No TAK "
+                    + "server needed.",
+            "1. Join the mesh's Wi-Fi on this phone.",
+            "2. BRIDGE 4, Share on mesh: ON. Android 17 asks for Nearby devices: allow it.",
+            "3. BRIDGE 2, Send test marker. It should show on every ATAK on the mesh.",
+            "- The other devices need ATAK's SA Multicast input (239.2.3.1:6969) checked. "
+                    + "It is by default.",
+            "- BRIDGE 5 changes the address, port and TTL. TTL 1 is right for one network.",
+            "- Each station goes out at most every 30 s (sooner if it moved), to spare slow links.",
+            "- It only uses Wi-Fi (or Ethernet), never mobile data. MESH under STATUS shows it working.",
+            "! Anyone on that network can see the stations. APRS is public anyway.",
+            "@mesh|Share on mesh on/off",
+            "",
             "# NO PLUGIN NEEDED",
             "APRS2TAK is a separate app, not an ATAK plugin. It works with the Play Store "
                     + "ATAK and next to any plugins you already use.",
